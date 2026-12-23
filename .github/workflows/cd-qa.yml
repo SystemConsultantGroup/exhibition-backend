@@ -1,0 +1,76 @@
+name: CD (QA)
+
+on:
+  push:
+    branches: ["develop"]
+
+permissions:
+  contents: read
+
+# QA 배포는 한 번에 하나씩 실행한다
+concurrency:
+  group: cd-qa
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: scgskku/exhibition-be
+  # 운영 이미지와 구분되도록 qa- 를 붙이고, latest 태그는 붙이지 않는다
+  IMAGE_TAG: qa-${{ github.sha }}
+  OVERLAY: overlays/be-qa
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 코드 불러오기
+        uses: actions/checkout@v4
+      - name: buildx 설정
+        uses: docker/setup-buildx-action@v3
+      - name: 레지스트리 로그인
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+      - name: Docker 이미지 빌드 + 푸시
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+
+      - name: Config Repo 불러오기
+        uses: actions/checkout@v4
+        with:
+          repository: SystemConsultantGroup/exhibition-config
+          ref: main
+          token: ${{ secrets.ACTION_TOKEN }}
+          path: exhibition-config
+      - name: Kustomize 준비
+        uses: imranismail/setup-kustomize@v2
+      - name: QA overlay의 이미지 태그 변경
+        working-directory: exhibition-config
+        run: |
+          (cd "$OVERLAY" && kustomize edit set image "$IMAGE_NAME:$IMAGE_TAG")
+          git diff
+      - name: Config Repo 푸시
+        working-directory: exhibition-config
+        run: |
+          if git diff --quiet; then
+            echo "변경 사항이 없습니다."
+            exit 0
+          fi
+          git config user.email "gitops@scg.skku.ac.kr"
+          git config user.name "scgitopscg"
+          git commit -am "Update QA image tag for exhibition-be"
+          # 그 사이 다른 배포가 먼저 push했을 수 있으므로 최신 상태 위에 다시 올림
+          git pull --rebase origin main
+          git push origin HEAD:main
