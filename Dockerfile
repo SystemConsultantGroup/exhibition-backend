@@ -14,13 +14,15 @@ RUN ./gradlew bootJar -x test --no-daemon
 FROM eclipse-temurin:17-jre
 WORKDIR /app
 
-RUN useradd -m appuser
-USER appuser
+RUN groupadd --gid 10001 appuser && \
+    useradd --uid 10001 --gid 10001 --create-home appuser && \
+    chown 10001:10001 /app
 
-COPY --from=builder /app/build/libs/*.jar /app/app.jar
+COPY --from=builder --chown=10001:10001 /app/build/libs/*.jar /app/app.jar
 
 EXPOSE 8080
 
 ENV SPRING_PROFILES_ACTIVE=prod
+USER 10001:10001
 
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
