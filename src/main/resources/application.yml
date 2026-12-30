@@ -24,7 +24,8 @@ spring:
         order_inserts: true
         order_updates: true
   profiles:
-    active: prod
+    default: dev
     group:
+      dev: common
+      qa: common
       prod: common
-      dev: dev
