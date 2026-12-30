@@ -10,16 +10,21 @@ import static org.springframework.restdocs.operation.preprocess.Preprocessors.pr
 import static org.springframework.restdocs.payload.PayloadDocumentation.fieldWithPath;
 import static org.springframework.restdocs.payload.PayloadDocumentation.requestFields;
 import static org.springframework.restdocs.payload.PayloadDocumentation.responseFields;
+import static org.springframework.restdocs.request.RequestDocumentation.parameterWithName;
+import static org.springframework.restdocs.request.RequestDocumentation.queryParameters;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.util.Optional;
 import java.util.UUID;
 import kr.ac.skku.scg.exhibition.global.auth.dto.response.AuthTokenResponse;
 import kr.ac.skku.scg.exhibition.global.auth.service.AuthService;
 import kr.ac.skku.scg.exhibition.global.config.SecurityConfig;
 import kr.ac.skku.scg.exhibition.global.error.ApiExceptionHandler;
 import kr.ac.skku.scg.exhibition.global.config.WebConfig;
+import kr.ac.skku.scg.exhibition.global.tenant.DomainVerificationService;
 import kr.ac.skku.scg.exhibition.user.domain.UserEntity;
 import kr.ac.skku.scg.exhibition.user.domain.UserType;
 import kr.ac.skku.scg.exhibition.user.repository.UserRepository;
@@ -45,7 +50,44 @@ class AuthControllerTest {
     private AuthService authService;
 
     @MockitoBean
+    private DomainVerificationService domainVerificationService;
+
+    @MockitoBean
     private UserRepository userRepository;
+
+    @Test
+    void verifyDomain_allowed() throws Exception {
+        when(domainVerificationService.normalizePublicDomain("custom.skku.edu"))
+                .thenReturn(Optional.of("custom.skku.edu"));
+        when(domainVerificationService.isAllowedForAuthHandoff("custom.skku.edu")).thenReturn(true);
+
+        mockMvc.perform(get("/auth/verify-domain").param("domain", "custom.skku.edu"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.domain").value("custom.skku.edu"))
+                .andExpect(jsonPath("$.allowed").value(true))
+                .andDo(document("auth-verify-domain",
+                        preprocessRequest(prettyPrint()),
+                        preprocessResponse(prettyPrint()),
+                        queryParameters(
+                                parameterWithName("domain").description("검증할 전시 도메인 호스트명")
+                        ),
+                        responseFields(
+                                fieldWithPath("domain").description("정규화된 도메인 호스트명"),
+                                fieldWithPath("allowed").description("등록된 전시 도메인 허용 여부")
+                        )));
+    }
+
+    @Test
+    void verifyDomain_rejected() throws Exception {
+        when(domainVerificationService.normalizePublicDomain("evil.example.com"))
+                .thenReturn(Optional.of("evil.example.com"));
+        when(domainVerificationService.isAllowedForAuthHandoff("evil.example.com")).thenReturn(false);
+
+        mockMvc.perform(get("/auth/verify-domain").param("domain", "evil.example.com"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.domain").value("evil.example.com"))
+                .andExpect(jsonPath("$.allowed").value(false));
+    }
 
     @Test
     void kakaoLogin() throws Exception {
